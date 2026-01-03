@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>图书馆管理系统</title>
+<style>
+body { font-family: Arial, sans-serif; margin: 20px; }
+table { border-collapse: collapse; width: 100%; margin: 10px 0; }
+th, td { border: 1px solid #ddd; padding: 8px; text-align: left; }
+th { background-color: #f2f2f2; }
+.form-group { margin-bottom: 15px; padding: 10px; border: 1px solid #eee; border-radius: 5px; }
+button { padding: 6px 12px; margin-left: 5px; cursor: pointer; }
+.pagination { margin: 10px 0; }
+.pagination button { margin: 0 2px; }
+.hidden { display: none; }
+.tab { padding: 8px 15px; background: #eee; border: none; border-radius: 3px; margin: 0 2px; }
+.tab.active { background: #007bff; color: white; }
+.empty-msg { color: #666; text-align: center; }
+</style>
+</head>
+<body>
+<h1>图书馆管理系统</h1>
+
+<!-- 登录/注册 -->
+<div class="form-group" id="auth-area">
+    <h3>用户登录</h3>
+    用户名: <input type="text" id="login-username"><br>
+    密码: <input type="password" id="login-password"><br>
+    <button onclick="loginUser()">登录</button>
+
+    <h3 style="margin-top:10px;">用户注册</h3>
+    用户名: <input type="text" id="reg-username"><br>
+    密码: <input type="password" id="reg-password"><br>
+    角色: <select id="reg-role">
+        <option value="0">普通用户</option>
+        <option value="1">管理员</option>
+    </select><br>
+    <button onclick="registerUser()">注册</button>
+</div>
+
+<!-- 功能标签 -->
+<div class="form-group hidden" id="main-tabs">
+    <button class="tab active" onclick="switchTab('book-tab', event)">图书管理</button>
+    <button class="tab" onclick="switchTab('borrow-tab', event)">借阅管理</button>
+    <button class="tab" onclick="switchTab('stat-tab', event)">统计报表</button>
+    <button style="float:right; background:#dc3545; color:white;" onclick="logout()">退出登录</button>
+    <span id="user-info" style="float:right; margin-right:10px;"></span>
+</div>
+
+<!-- 图书管理 -->
+<div class="form-group hidden" id="book-tab">
+    <h3>图书入库</h3>
+    ISBN: <input type="text" id="book-isbn"><br>
+    书名: <input type="text" id="book-title"><br>
+    作者: <input type="text" id="book-author"><br>
+    出版社: <input type="text" id="book-publisher"><br>
+    位置: <input type="text" id="book-location"><br>
+    库存: <input type="number" id="book-stock" value="1" min="1"><br>
+    <button onclick="addBook()">入库</button>
+
+    <h3>图书查询</h3>
+    ISBN: <input type="text" id="query-isbn"><br>
+    书名: <input type="text" id="query-title"><br>
+    作者: <input type="text" id="query-author"><br>
+    出版社: <input type="text" id="query-publisher"><br>
+    <button onclick="queryBooks()">查询</button>
+
+    <h3>图书列表</h3>
+    <table id="book-list">
+        <thead><tr><th>ID</th><th>ISBN</th><th>书名</th><th>作者</th><th>出版社</th><th>位置</th><th>库存</th><th>操作</th></tr></thead>
+        <tbody></tbody>
+    </table>
+    <div class="pagination" id="book-pagination"></div>
+</div>
+
+<!-- 借阅管理 -->
+<div class="form-group hidden" id="borrow-tab">
+    <h3>借阅记录</h3>
+    <table id="borrow-list">
+        <thead><tr><th>借阅ID</th><th>用户ID</th><th>图书ID/名称</th><th>借书时间</th><th>到期时间</th><th>状态</th><th>操作</th></tr></thead>
+        <tbody></tbody>
+    </table>
+    <div class="pagination" id="borrow-pagination"></div>
+</div>
+
+<!-- 统计报表 -->
+<div class="form-group hidden" id="stat-tab">
+    <h3>借阅排行榜</h3>
+    时间维度:
+    <button onclick="getBookRank('month'); getUserRank('month')">本月</button>
+    <button onclick="getBookRank('quarter'); getUserRank('quarter')">本季度</button>
+
+    <h4>图书借阅排行</h4>
+    <table id="book-rank-list">
+        <thead><tr><th>排名</th><th>图书名称</th><th>借阅次数</th></tr></thead>
+        <tbody></tbody>
+    </table>
+
+    <h4>用户借阅排行</h4>
+    <table id="user-rank-list">
+        <thead><tr><th>排名</th><th>用户名</th><th>借阅次数</th></tr></thead>
+        <tbody></tbody>
+    </table>
+</div>
+
+<script>
+let token = '', currentUser = {}, currentBookPage = 1, currentBorrowPage = 1;
+
+function getHeaders(){
+    const headers = {'Content-Type':'application/json'};
+    if(token) headers['Authorization'] = `Bearer ${token}`;
+    return headers;
+}
+
+function switchTab(tabId,event){
+    event = event||window.event;
+    document.querySelectorAll('#main-tabs ~ div').forEach(el=>el.classList.add('hidden'));
+    document.getElementById(tabId).classList.remove('hidden');
+    document.querySelectorAll('.tab').forEach(btn=>btn.classList.remove('active'));
+    event.target.classList.add('active');
+    if(!token){alert('请先登录！');return;}
+    if(tabId==='book-tab') loadBooks(currentBookPage);
+    if(tabId==='borrow-tab') loadBorrows(currentBorrowPage);
+    if(tabId==='stat-tab'){getBookRank('month');getUserRank('month');}
+}
+
+async function registerUser(){
+    const u=document.getElementById('reg-username').value,p=document.getElementById('reg-password').value,r=document.getElementById('reg-role').value;
+    if(!u||!p){alert('用户名和密码不能为空');return;}
+    try{
+        const res=await fetch('/api/user/register',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:u,password:p,role:r})});
+        const data=await res.json();
+        alert(data.message);
+    }catch(e){alert('注册失败');}
+}
+
+async function loginUser(){
+    const u=document.getElementById('login-username').value,p=document.getElementById('login-password').value;
+    if(!u||!p){alert('用户名和密码不能为空');return;}
+    try{
+        const res=await fetch('/api/user/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:u,password:p})});
+        const data=await res.json();
+        if(data.success){
+            token=data.data.token;
+            localStorage.setItem('library_token',token);
+            currentUser=data.data;
+            document.getElementById('auth-area').classList.add('hidden');
+            document.getElementById('main-tabs').classList.remove('hidden');
+            document.getElementById('book-tab').classList.remove('hidden');
+            document.getElementById('user-info').textContent=`当前登录：${currentUser.username}`;
+            loadBooks(1);
+        }else alert(data.message);
+    }catch(e){alert('登录失败');}
+}
+
+function logout(){
+    token = '';
+    localStorage.removeItem('library_token');
+    document.getElementById('auth-area').classList.remove('hidden');
+    document.getElementById('main-tabs').classList.add('hidden');
+    document.querySelectorAll('#main-tabs ~ div').forEach(el=>el.classList.add('hidden'));
+}
+
+async function addBook(){
+    const isbn=document.getElementById('book-isbn').value,title=document.getElementById('book-title').value,
+          author=document.getElementById('book-author').value,publisher=document.getElementById('book-publisher').value,
+          location=document.getElementById('book-location').value,stock=document.getElementById('book-stock').value;
+    if(!isbn||!title){alert('ISBN和书名不能为空');return;}
+    try{
+        const res=await fetch('/api/book/add',{method:'POST',headers:getHeaders(),body:JSON.stringify({isbn,title,author,publisher,location,stock})});
+        const data=await res.json();
+        alert(data.message);
+        if(data.success) loadBooks(1);
+    }catch(e){alert('入库失败');}
+}
+
+async function queryBooks(){
+    loadBooks(1);
+}
+
+async function loadBooks(page){
+    const isbn=document.getElementById('query-isbn').value,title=document.getElementById('query-title').value,
+          author=document.getElementById('query-author').value,publisher=document.getElementById('query-publisher').value;
+    try{
+        const res=await fetch(`/api/book/list?page=${page}&size=10&isbn=${isbn}&title=${title}&author=${author}&publisher=${publisher}`,{headers:getHeaders()});
+        const data=await res.json();
+        if(data.success){
+            const tbody=document.querySelector('#book-list tbody');
+            tbody.innerHTML='';
+            data.data.forEach(book=>{
+                const tr=document.createElement('tr');
+                tr.innerHTML=`
+                <td>${book.id}</td><td>${book.isbn}</td><td>${book.title}</td><td>${book.author}</td><td>${book.publisher}</td><td>${book.location}</td><td>${book.stock}</td>
+                <td>${book.stock>0?'<button onclick="borrowBook('+book.id+')">借书</button>':'库存不足'}</td>`;
+                tbody.appendChild(tr);
+            });
+            renderPagination('book-pagination',page,data.pagination.pages,loadBooks);
+        }else alert(data.message);
+    }catch(e){alert('加载图书失败');}
+}
+
+async function borrowBook(bookId){
+    if(!token){alert('请先登录！');return;}
+    try{
+        const res=await fetch('/api/borrow/add',{method:'POST',headers:getHeaders(),body:JSON.stringify({book_id:bookId})});
+        const data=await res.json();
+        alert(data.success?'借书成功！':'借书失败：'+data.message);
+        if(data.success) loadBooks(currentBookPage);
+    }catch(e){alert('借书请求失败');}
+}
+
+async function loadBorrows(page){
+    if(!token){alert('请先登录！');return;}
+    try{
+        const res=await fetch(`/api/borrow/list?page=${page}&size=10`,{headers:getHeaders()});
+        const data=await res.json();
+        if(data.success){
+            const tbody=document.querySelector('#borrow-list tbody');
+            tbody.innerHTML='';
+            if(data.data.length===0){
+                tbody.innerHTML='<tr><td colspan="7" class="empty-msg">暂无借阅记录</td></tr>';
+                return;
+            }
+            data.data.forEach(record=>{
+                const tr=document.createElement('tr');
+                let ops = '';
+                if (record.status === 1) {
+                    const now = new Date();
+                    const due = new Date(record.due_time);
+                    if (now < due) {
+                        ops = `<button onclick="renewBook(${record.id})">续借</button> `;
+                    }
+                    ops += `<button onclick="returnBook(${record.id})">归还</button>`;
+                } else {
+                    ops = '已归还';
+                }
+                tr.innerHTML=`
+                <td>${record.id}</td><td>${record.user_id}</td><td>${record.book_id}/${record.book_title||'未知图书'}</td>
+                <td>${record.borrow_time}</td><td>${record.due_time}</td><td>${record.status_text}</td>
+                <td>${ops}</td>`;
+                tbody.appendChild(tr);
+            });
+            renderPagination('borrow-pagination',page,data.pagination.pages,loadBorrows);
+        }else alert(data.message);
+    }catch(e){alert('加载借阅记录失败');}
+}
+
+async function returnBook(borrowId){
+    try{
+        const res=await fetch(`/api/borrow/return/${borrowId}`,{method:'POST',headers:getHeaders()});
+        const data=await res.json();
+        alert(data.success?'归还成功！':'归还失败：'+data.message);
+        if(data.success) loadBorrows(currentBorrowPage);
+    }catch(e){alert('归还请求失败');}
+}
+
+async function renewBook(borrowId){
+    if(!token){alert('请先登录！');return;}
+    try{
+        const res=await fetch(`/api/borrow/renew/${borrowId}`,{method:'POST',headers:getHeaders()});
+        const data=await res.json();
+        alert(data.success?'续借成功！':'续借失败：'+data.message);
+        if(data.success) loadBorrows(currentBorrowPage);
+    }catch(e){alert('续借请求失败');}
+}
+
+async function getBookRank(period){
+    if(!token){alert('请先登录！');return;}
+    try{
+        const res=await fetch(`/api/stat/book/rank?period=${period}`,{headers:getHeaders()});
+        const data=await res.json();
+        const tbody=document.querySelector('#book-rank-list tbody');
+        tbody.innerHTML='';
+        if(data.success){
+            if(data.data.length===0){
+                tbody.innerHTML='<tr><td colspan="3" class="empty-msg">暂无借阅数据</td></tr>';
+                return;
+            }
+            data.data.forEach((item,idx)=>{
+                const tr=document.createElement('tr');
+                tr.innerHTML=`<td>${idx+1}</td><td>${item.book_title}</td><td>${item.borrow_count}</td>`;
+                tbody.appendChild(tr);
+            });
+        }else alert(data.message);
+    }catch(e){alert('获取图书借阅排行失败');}
+}
+
+async function getUserRank(period){
+    if(!token){alert('请先登录！');return;}
+    try{
+        const res=await fetch(`/api/stat/user/rank?period=${period}`,{headers:getHeaders()});
+        const data=await res.json();
+        const tbody=document.querySelector('#user-rank-list tbody');
+        tbody.innerHTML='';
+        if(data.success){
+            if(data.data.length===0){
+                tbody.innerHTML='<tr><td colspan="3" class="empty-msg">暂无借阅数据</td></tr>';
+                return;
+            }
+            data.data.forEach((item,idx)=>{
+                const tr=document.createElement('tr');
+                tr.innerHTML=`<td>${idx+1}</td><td>${item.username}</td><td>${item.borrow_count}</td>`;
+                tbody.appendChild(tr);
+            });
+        }else alert(data.message);
+    }catch(e){alert('获取用户借阅排行失败');}
+}
+
+function renderPagination(containerId,currentPage,totalPages,callback){
+    const container=document.getElementById(containerId);
+    container.innerHTML='';
+    for(let i=1;i<=totalPages;i++){
+        const btn=document.createElement('button');
+        btn.textContent=i;
+        btn.onclick=()=>callback(i);
+        if(i===currentPage) btn.style.background='#007bff';
+        container.appendChild(btn);
+    }
+}
+
+window.onload=async()=>{
+    token=localStorage.getItem('library_token');
+    if(token){
+        try{
+            const res=await fetch('/api/user/info',{headers:getHeaders()});
+            if(res.ok){
+                const data=await res.json();
+                currentUser=data.data;
+                document.getElementById('auth-area').classList.add('hidden');
+                document.getElementById('main-tabs').classList.remove('hidden');
+                document.getElementById('book-tab').classList.remove('hidden');
+                document.getElementById('user-info').textContent=`当前登录：${currentUser.username}`;
+                loadBooks(1);
+            }else{
+                logout();
+            }
+        }catch(e){
+            logout();
+        }
+    }
+};
+</script>
+</body>
+</html>
